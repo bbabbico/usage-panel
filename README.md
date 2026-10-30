@@ -11,9 +11,28 @@ Claude Code v2.1.302에서 테스트했습니다.
 ## 설치
 
 ```
+npx github:bbabbico/usage-panel
+```
+
+컴퓨터에 있는 Claude Code와 Codex를 찾아 보여주고, 고른 곳에 설치합니다 (Node 18 이상).
+
+Claude Code에만 직접 설치하려면:
+
+```
 claude plugin marketplace add bbabbico/usage-panel
 claude plugin install usage-panel@usage-panel
 ```
+
+### Codex
+
+Codex는 화면을 그리는 플러그인이 없어서, `~/.codex/config.toml` 의 `[tui]` 에 Codex 내장 상태줄 항목을 넣습니다 (원래 파일은 `config.toml.bak` 으로 남김):
+
+```toml
+[tui]
+status_line = ["model-with-reasoning", "context-used", "five-hour-limit", "weekly-limit"]
+```
+
+모델·reasoning effort, 컨텍스트, 5시간/주간 한도가 Codex CLI 아래 상태줄에 나옵니다. 비용 표시와 `끄기` 버튼은 없고, 항목은 Codex의 `/statusline` 으로 바꿉니다.
 
 ## 업데이트
 
