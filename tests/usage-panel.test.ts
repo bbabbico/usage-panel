@@ -26,10 +26,41 @@ test('the band shows model, context, rate limits and cost in one row', async ($,
     expect(await ui.find({ type: 'Text', text: 'Opus 5.5' })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: '42%' })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: '23% (2h13m)' })).toBeDefined()
-    expect((await ui.find({ type: 'Text', text: '█'.repeat(7) + '░' }))?.props.color).toBe('red')
+    const fills = (await ui.findAll({ type: 'Box' })).filter(b => String(b.props.width).endsWith('%'))
+    expect(fills.map(b => [b.props.width, b.props.backgroundColor])).toEqual([
+      ['42%', 'green'],
+      ['23%', 'green'],
+      ['91%', 'red'],
+    ])
     expect(await ui.find({ type: 'Text', text: '$1.23' })).toBeDefined()
     await ui.unmount()
   }
+})
+
+test('context counts against the auto-compact window, like /context, and follows /autocompact', async ($, on) => {
+  mock.store(on)
+  const clock = mock.clock(on)
+  let rawMaxTokens = 400000
+  on('session.model', () => ({ value: 'claude-opus-5-6' }))
+  on('session.usage', ($, e) => ({
+    value: {
+      startedAt: 0,
+      context: { tokens: 200000, window: 1000000, percent: 20, ...(e.breakdown ? { breakdown: { rawMaxTokens } } : {}) },
+      rateLimits: [],
+    },
+  }) as any)
+  on('command.run', { command: 'autocompact' }, () => {
+    rawMaxTokens = 250000
+    return { text: 'ok' }
+  })
+
+  const ui = await $.ui.mount({ plugin: 'usage-panel', surface: 'desktop', ...BAND })
+  expect(await ui.find({ type: 'Text', text: '50%' })).toBeDefined()
+
+  await $.command.run({ command: 'autocompact', args: '250k' })
+  await clock.settle()
+  expect(await ui.find({ type: 'Text', text: '80%' })).toBeDefined()
+  await ui.unmount()
 })
 
 test('끄기 leaves a 사용량 보기 button that brings the band back', async ($, on) => {

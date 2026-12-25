@@ -1,12 +1,6 @@
 const LABELS = { five_hour: '5시간', seven_day: '주간', spend_limit: '지출' }
 const BAR = 8
 
-// 0-100 as a bar of BAR cells
-function bar(percent) {
-  const filled = Math.max(0, Math.min(BAR, Math.round((percent / 100) * BAR)))
-  return '█'.repeat(filled) + '░'.repeat(BAR - filled)
-}
-
 function colorFor(percent) {
   return percent >= 90 ? 'red' : percent >= 70 ? 'yellow' : 'green'
 }
@@ -47,6 +41,36 @@ async function effortFromSettings($) {
   }
 }
 
+// The window /context measures against: the auto-compact window, which can be well
+// under the model's own (400K or 500K of 1M). $.session.usage() alone gives only the
+// latter, so read it off the local breakdown and keep it until something moves it
+let compactWindow = null
+let windowModel = null
+
+function remeasure($) {
+  windowModel = null
+  $.ui.invalidate('ui.render')
+}
+
+async function readUsage($, model) {
+  if (windowModel !== model) {
+    try {
+      const usage = await $.session.usage({ breakdown: 'summary' })
+      compactWindow = usage.context.breakdown?.rawMaxTokens ?? null
+      windowModel = model
+      return usage
+    } catch {
+      compactWindow = null
+    }
+  }
+  // The plain call costs nothing, so read it fresh on each draw
+  return $.session.usage()
+}
+
+function contextPercent({ tokens, percent }) {
+  return tokens !== undefined && compactWindow ? (tokens / compactWindow) * 100 : (percent ?? 0)
+}
+
 async function setHidden($, value) {
   isHidden = value
   await $.store.set('hidden', value)
@@ -64,9 +88,18 @@ export function register(on) {
 
   // Pushed after each turn and when a rate-limit window moves a point
   on('session.measure', async ($, e, next) => {
-    $.ui.invalidate('ui.render')
+    remeasure($)
     return next(e)
   })
+
+  // Both can change the auto-compact window
+  for (const command of ['autocompact', 'config']) {
+    on('command.run', { command }, async ($, e, next) => {
+      const r = await next(e)
+      remeasure($)
+      return r
+    })
+  }
 
   // Each request the main loop sends carries the effort it asks for
   on('turn.step', async function* ($, e, next) {
@@ -109,18 +142,34 @@ export function register(on) {
         children: [Button({ key: 'show', label: '사용량 보기', plain: true, dimColor: true, onPress: () => setHidden($, false) })],
       })
     }
-    // The plain call costs nothing, so read it fresh on each draw
-    const usage = await $.session.usage()
+    const modelId = await $.session.model()
+    const usage = await readUsage($, modelId)
     const now = await $.clock.now()
+
+    // Boxes, not block characters: those only line up in a fixed-width font
+    const isTerminal = e.surface === 'terminal'
+    const height = isTerminal ? 1 : 0.3
+    const bar = percent =>
+      Box({
+        width: BAR,
+        height,
+        flexShrink: 0,
+        backgroundColor: isTerminal ? 'userMessageBackground' : 'promptBorder',
+        children: [
+          Box({ width: Math.max(0, Math.min(100, Math.round(percent))) + '%', height, backgroundColor: colorFor(percent) }),
+        ],
+      })
 
     const meter = (key, label, percent, extra) =>
       Box({
         key,
         flexDirection: 'row',
+        alignItems: 'center',
+        flexShrink: 0,
         columnGap: 1,
         children: [
           Text({ dimColor: true, children: [label] }),
-          Text({ color: colorFor(percent), children: [bar(percent)] }),
+          bar(percent),
           Text({ children: [Math.round(percent) + '%' + (extra ? ' (' + extra + ')' : '')] }),
         ],
       })
@@ -130,10 +179,10 @@ export function register(on) {
       isEffortRead = true
       effort = effort ?? (await effortFromSettings($))
     }
-    const model = modelName(await $.session.model())
+    const model = modelName(modelId)
     const items = [
       Text({ children: [model + (effort !== null ? ' · ' + effort : '')] }),
-      meter('context', '컨텍스트', context.percent ?? 0),
+      meter('context', '컨텍스트', contextPercent(context)),
     ]
     for (const r of rateLimits) {
       items.push(meter('rl-' + r.kind, LABELS[r.kind] || r.kind, r.percentUsed, untilReset(r.resetsAt, now)))
@@ -141,7 +190,8 @@ export function register(on) {
     if (cost) items.push(Text({ children: ['$' + cost.usd.toFixed(2)] }))
     items.push(Button({ key: 'hide', label: '끄기', plain: true, dimColor: true, onPress: () => setHidden($, true) }))
 
-    // One blank row above, matching the gap Claude Code leaves below the band
-    return Box({ flexDirection: 'row', columnGap: 3, marginTop: 1, children: items })
+    // One blank row above, matching the gap Claude Code leaves below the band.
+    // Too narrow, whole items move to the next row instead of breaking inside
+    return Box({ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 3, marginTop: 1, children: items })
   })
 }
