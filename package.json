@@ -1,6 +1,6 @@
 {
   "name": "usage-panel",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Installs the usage line into Claude Code and Codex",
   "bin": { "usage-panel": "bin/install.mjs" },
   "files": ["bin"]
